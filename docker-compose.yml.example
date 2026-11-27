@@ -1,0 +1,16 @@
+# App del problema del viajante — Grupo L · MATI
+#   web → nginx: sirve la página (todo el cálculo va en el navegador).
+#   Las rutas por calles se piden al servidor público de OSRM (basta con tener Internet).
+#
+#   cp docker-compose.yml.example docker-compose.yml
+#   docker compose up -d
+services:
+  web:
+    image: nginx:alpine
+    container_name: viajante-web
+    ports:
+      - "8090:80"          # cambia 8090 por el puerto que quieras abrir
+    volumes:
+      - ./web:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped

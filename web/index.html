@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Problema del viajante</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%231d2330%22/%3E%3Cpath d=%22M7 24 L12 9 L20 14 L25 7%22 stroke=%22%23fff%22 stroke-width=%223%22 fill=%22none%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <header class="cabecera">
+      <div class="marca">TSP</div>
+      <h1>Problema del viajante</h1>
+      <button class="btn-info" id="btnInfo" title="Información y ayuda" aria-label="Información y ayuda">i</button>
+    </header>
+
+    <section class="bloque">
+      <h2>1 · Escenario</h2>
+      <div class="opciones" id="escenarios">
+        <button class="opcion" data-escenario="defecto">Ruta por defecto</button>
+        <button class="opcion" data-escenario="contra">Contraejemplo</button>
+        <button class="opcion" data-escenario="vacio">Vaciar</button>
+        <span class="opcion-num">
+          <button class="opcion" data-escenario="aleatorio">Aleatorias</button>
+          <input type="number" id="numAleatorio" min="2" max="40" value="12" aria-label="Número de entregas aleatorias">
+        </span>
+      </div>
+      <div class="modo">
+        <span>Al pinchar en el mapa:</span>
+        <div class="segmentado" id="modo">
+          <button data-modo="anadir" class="activo">Añadir entrega</button>
+          <button data-modo="almacen">Mover almacén</button>
+        </div>
+      </div>
+      <div class="modo">
+        <span>Distancias:</span>
+        <div class="segmentado" id="distancia">
+          <button data-dist="recta">Línea recta</button>
+          <button data-dist="calles">Por calles</button>
+        </div>
+      </div>
+      <p class="estado" id="estadoCalles" hidden></p>
+      <details class="lista-detalles">
+        <summary>Paradas (<span id="numParadas">0</span>)</summary>
+        <ol class="lista" id="lista" start="0"></ol>
+      </details>
+    </section>
+
+    <section class="bloque">
+      <h2>2 · Algoritmo</h2>
+      <div class="algoritmos" id="algoritmos"></div>
+      <label class="check"><input type="checkbox" id="verArbol"> Dibujar el árbol mínimo (cota inferior)</label>
+      <div class="tarjeta" id="tarjeta"></div>
+      <div class="pasos" id="pasos" hidden>
+        <div class="pasos-ctrl">
+          <button class="btn-ico" id="pasoAnt" title="Paso anterior">◀</button>
+          <button class="btn-ico" id="pasoPlay" title="Reproducir">▶</button>
+          <button class="btn-ico" id="pasoSig" title="Paso siguiente">▶▶</button>
+          <span class="contador" id="pasoNum"></span>
+          <button class="btn-ico cerrar" id="pasoCerrar" title="Salir del paso a paso">✕</button>
+        </div>
+        <p class="pie-paso" id="pasoTexto"></p>
+      </div>
+    </section>
+
+    <section class="bloque">
+      <h2>3 · Datos</h2>
+      <div class="fila-botones">
+        <button class="btn btn-sec" id="btnCopiar">Copiar tabla</button>
+        <button class="btn btn-sec" id="btnCSV">Puntos (CSV)</button>
+        <button class="btn btn-sec" id="btnMatriz">Matriz (CSV)</button>
+        <button class="btn btn-sec" id="btnCache" title="Guarda las rutas por calles ya consultadas">Caché de rutas</button>
+      </div>
+    </section>
+  </aside>
+
+  <main class="mapa-wrap">
+    <div id="mapa"></div>
+    <div class="comparacion" id="comparacion">
+      <div class="comp-cab"><h2>Comparación de métodos</h2><button class="btn-ico" id="btnPlegar" title="Plegar / desplegar">–</button></div>
+      <div id="compCuerpo">
+        <table class="tabla" id="tabla"></table>
+        <p class="nota" id="notaTabla"></p>
+      </div>
+    </div>
+    <div class="leyenda" id="leyenda"></div>
+    <div class="aviso" id="aviso" hidden></div>
+  </main>
+</div>
+
+<!-- Ventana de información -->
+<div class="modal" id="modalInfo" hidden>
+  <div class="modal-caja" role="dialog" aria-modal="true" aria-labelledby="tituloInfo">
+    <button class="btn-ico cerrar-modal" id="cerrarInfo" aria-label="Cerrar">✕</button>
+    <h2 class="modal-titulo" id="tituloInfo">Problema del viajante</h2>
+    <p>Una furgoneta sale del almacén, entrega todos los paquetes y vuelve. Buscamos el
+      <b>ciclo hamiltoniano</b> más corto: pasar una vez por cada parada y regresar al punto de partida.
+      La app dibuja la ruta que propone cada algoritmo y compara sus kilómetros con el óptimo.</p>
+
+    <h3>Escenario</h3>
+    <ul>
+      <li><b>Ruta por defecto</b>: el caso de la memoria y de SageMath (almacén en la Cartuja + 9 entregas).</li>
+      <li><b>Contraejemplo</b>: 4 entregas en las que 2-opt se queda atascado en 13,421 km, aunque el óptimo es 13,278 km. Demuestra que una mejora local no garantiza el óptimo.</li>
+      <li><b>Vaciar</b>: deja solo el almacén para añadir paradas a mano.</li>
+      <li><b>Aleatorias</b>: genera tantas entregas al azar como indique la casilla.</li>
+      <li><b>Al pinchar en el mapa</b>: cada clic añade una entrega o, con <i>Mover almacén</i>, recoloca el almacén.</li>
+      <li>Las paradas se <b>mueven arrastrándolas</b> en el mapa y se <b>borran con clic derecho</b>.</li>
+      <li>En la lista <b>Paradas</b> se puede cambiar el nombre de una parada o borrarla (✕). El número solo la identifica: el orden de reparto lo decide cada algoritmo.</li>
+    </ul>
+
+    <h3>Distancias</h3>
+    <ul>
+      <li><b>Línea recta</b>: distancia «a vuelo de pájaro» sobre la superficie de la Tierra, calculada con la
+        <b>fórmula de Haversine</b> (esfera de radio 6.371 km, cada tramo redondeado al metro). Es la misma que usa SageMath.
+        Ir de A a B cuesta lo mismo que de B a A, así que el grafo es <b>no dirigido</b>.</li>
+      <li><b>Por calles</b>: la ruta más rápida en coche por el callejero de OpenStreetMap (servidor OSRM, que calcula caminos mínimos como Dijkstra).
+        Por los sentidos únicos, ir de A a B puede no costar lo mismo que de B a A: el grafo es <b>dirigido</b> y sus aristas
+        con sentido se llaman <b>arcos</b>. Si una parada cae dentro de un edificio, una línea de puntos gris la une con la calle más cercana.</li>
+    </ul>
+    <p class="nota-info" id="infoServidor"></p>
+
+    <h3>Algoritmos</h3>
+    <ul>
+      <li><b>Vecino más cercano</b>: desde cada parada va a la pendiente más próxima. Rápido, pero puede dejar una vuelta larga al final.</li>
+      <li><b>Vecino + 2-opt</b>: parte del vecino y quita dos aristas, reconectando al revés, mientras eso acorte el ciclo.</li>
+      <li><b>Kruskal ida y vuelta</b>: construye el árbol generador mínimo, lo recorre desde el almacén y se salta las paradas repetidas.
+        En línea recta nunca supera el doble del óptimo.</li>
+      <li><b>Exacto</b>: prueba todos los ciclos posibles, (n−1)!/2 en línea recta o (n−1)! por calles. Con muchas paradas se desactiva.</li>
+      <li><b>Árbol mínimo</b>: ningún ciclo puede ser más corto que él (quitando una arista a un ciclo queda un árbol). Es la <b>cota inferior</b> y sale en la tabla con cualquier algoritmo. La casilla «Dibujar el árbol mínimo» lo superpone en gris oscuro discontinuo sobre la ruta elegida.</li>
+      <li><b>Ver paso a paso</b> reproduce las decisiones del algoritmo. En 2-opt, las aristas que se quitan salen en rojo.</li>
+    </ul>
+
+    <h3>Tabla comparativa</h3>
+    <ul>
+      <li>Exceso sobre el óptimo = 100 × (coste − óptimo) / óptimo. Si el exacto no es viable, se compara con la cota del árbol.</li>
+      <li>Al pulsar una fila se dibuja ese método. El botón – pliega la tabla.</li>
+      <li>Los tiempos son los del navegador (JavaScript) y no se comparan uno a uno con Python o SageMath. El de 2-opt incluye construir la ruta del vecino.</li>
+      <li>En el modo por calles los kilómetros no coinciden con SageMath, que usa línea recta.</li>
+    </ul>
+
+    <h3>Datos</h3>
+    <ul>
+      <li><b>Copiar tabla</b>: para pegarla en Word o en una hoja de cálculo.</li>
+      <li><b>Puntos</b> y <b>Matriz</b>: coordenadas y distancias en metros (CSV), para usar los mismos pesos en SageMath.</li>
+      <li><b>Caché de rutas</b>: guarda las rutas por calles ya consultadas. Copiando el archivo en la carpeta de la web, funcionan sin servidor de rutas.</li>
+    </ul>
+
+    <p class="creditos">Grupo L · MATI · Universidad de Sevilla · Curso 2026/27 · <span id="infoVersion"></span><br>
+      Mapa y datos © OpenStreetMap (ODbL) · rutas: OSRM · Leaflet</p>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="vendor/leaflet.js"></script>
+<script src="algoritmos.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
