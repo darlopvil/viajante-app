@@ -165,6 +165,7 @@ Dijkstra. Es la ampliación que propone la memoria.
 
 ## 6. Licencias
 
+- **Esta app:** AGPL-3.0 (ver `LICENSE`).
 - **Leaflet:** BSD-2.
 - **OSRM:** BSD-2.
 - **Datos de OpenStreetMap:** ODbL. Se pueden usar libremente citando «© OpenStreetMap»; la cita
