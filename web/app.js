@@ -5,7 +5,7 @@
    ===================================================================== */
 'use strict';
 
-const VERSION = 'v1.6';
+const VERSION = 'v1.7';
 const CFG = Object.assign({ DISTANCIA_INICIAL: 'recta', OSRM_URLS: ['https://router.project-osrm.org'], OSRM_PERFIL: 'driving'}, window.CONFIG || {});
 if (CFG.OSRM_URL) CFG.OSRM_URLS = [CFG.OSRM_URL];           // compatibilidad con config.js antiguos
 const esPublico = (base) => /^https?:\/\//.test(base) && !base.includes(location.host);
@@ -56,7 +56,9 @@ function fmtGrande(x) {
   return `≈ ${m.toLocaleString('es-ES', { maximumFractionDigits: 1 })} · 10${sup}`;
 }
 const $ = (id) => document.getElementById(id);
-const nom = (k) => `${S.puntos[k].nombre} (${k})`;
+/** Escapa texto para meterlo en HTML (los nombres de las paradas los escribe el usuario). */
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nom = (k) => `${esc(S.puntos[k].nombre)} (${k})`;
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const usarCalles = () => S.modoDist === 'calles' && !S.errorCalles;
 const esDirigido = () => (S.D ? S.dirigido : S.modoDist === 'calles');
@@ -121,6 +123,7 @@ async function tablaCalles(puntos) {
   const coords = puntos.map(claveP).join(';');
   if (OSRM.cache.tablas[coords]) return OSRM.cache.tablas[coords];
   const j = await pedirOSRM(`table/v1/${CFG.OSRM_PERFIL}/${coords}?annotations=distance,duration`);
+  OSRM.fallidas.clear();          // el servidor vuelve a responder: se pueden reintentar los trazados
   if (!j.distances) throw new Error('el servidor no devuelve distancias');
   const fila = j.distances.findIndex((f) => f.some((x) => x == null));
   if (fila >= 0) throw new Error(`no hay ruta por carretera para el punto ${fila}: muévelo a una calle`);
@@ -138,7 +141,7 @@ function pedirTrazado(ruta, cerrar) {
   const coords = seq.map((k) => claveP(S.puntos[k])).join(';');
   if (OSRM.pedidas.has(coords) || OSRM.fallidas.has(coords)) return;
   OSRM.pedidas.add(coords);
-  $('estadoCalles').textContent = 'Trazando la ruta por las calles…';
+  pintarEstadoCalles();
   pedirOSRM(`route/v1/${CFG.OSRM_PERFIL}/${coords}?overview=false&steps=true&geometries=geojson&continue_straight=false`)
     .then((j) => {
       const coordsSeq = coords.split(';');
@@ -213,7 +216,7 @@ function dibujarMarcas() {
   capaMarcas.clearLayers();
   S.puntos.forEach((p, k) => {
     const m = L.marker([p.lat, p.lon], { icon: icono(k), draggable: true, zIndexOffset: k === 0 ? 1000 : 0, autoPan: true });
-    m.bindTooltip(`${k} · ${p.nombre}`, { direction: 'top', offset: [0, -12] });
+    m.bindTooltip(`${k} · ${esc(p.nombre)}`, { direction: 'top', offset: [0, -12] });
     m.on('dragend', (e) => {
       const ll = e.target.getLatLng();
       p.lat = +ll.lat.toFixed(4); p.lon = +ll.lng.toFixed(4);
@@ -389,7 +392,7 @@ function nuevoWorker() { try { return new Worker('worker-exacto.js'); } catch (e
 async function recalcular() {
   const n = S.puntos.length;
   const id = ++S.tarea;
-  S.res = {}; S.exacto = null; S.D = null; S.T = null; S.ajuste = null; S.errorCalles = null;
+  S.res = {}; S.exacto = null; S.exactoEstado = 'nada'; S.D = null; S.T = null; S.ajuste = null; S.errorCalles = null;
   if (worker) { worker.terminate(); worker = null; }
   if (n < 2) { S.exactoEstado = 'nada'; return; }
 
@@ -447,7 +450,7 @@ function cambioPuntos(manual = false) {
   if (manual && (S.escenario === 'defecto' || S.escenario === 'contra')) S.escenario = null;
   salirPasos(false);
   const p = recalcular();
-  dibujarMarcas(); pintarPanel(); dibujar();
+  dibujarMarcas(); pintarLista(); pintarPanel(); dibujar();
   p.then(() => { pintarPanel(); dibujar(); });
 }
 
@@ -503,6 +506,7 @@ function pintarEstadoCalles() {
   if (S.modoDist !== 'calles') return;
   if (S.cargandoCalles) { e.textContent = 'Consultando el callejero…'; e.className = 'estado cargando'; e.hidden = false; }
   else if (S.errorCalles) { e.textContent = 'Callejero no disponible (' + S.errorCalles + '). Se usa línea recta.'; e.className = 'estado error'; e.hidden = false; }
+  else if (OSRM.pedidas.size) { e.textContent = 'Trazando la ruta por las calles…'; e.className = 'estado cargando'; e.hidden = false; }
 }
 
 function pintarPanel() {
@@ -510,11 +514,6 @@ function pintarPanel() {
   $('numParadas').textContent = `${Math.max(0, n - 1)} entregas + almacén`;
   $('escenarios').querySelectorAll('[data-escenario]').forEach((b) => b.classList.toggle('activo', b.dataset.escenario === S.escenario));
   pintarEstadoCalles();
-
-  $('lista').innerHTML = S.puntos.map((p, k) => `
-    <li class="${k === 0 ? 'almacen' : ''}" data-k="${k}"><span class="id">${k}</span>
-      <input data-k="${k}" value="${p.nombre.replace(/"/g, '&quot;')}" aria-label="Nombre del punto ${k}">
-      ${k === 0 ? '' : `<button data-borrar="${k}" title="Borrar">✕</button>`}</li>`).join('');
 
   $('algoritmos').innerHTML = ORDEN_ALG.map((a) => {
     const dis = a === 'exacto' && S.exactoEstado === 'grande';
@@ -527,8 +526,17 @@ function pintarPanel() {
   pintarTabla();
 }
 
+/** La lista solo se redibuja cuando cambian las paradas: si se redibujara con cada cálculo
+    (p. ej. al llegar el exacto o el callejero), se perdería lo que se esté escribiendo en un nombre. */
+function pintarLista() {
+  $('lista').innerHTML = S.puntos.map((p, k) => `
+    <li class="${k === 0 ? 'almacen' : ''}" data-k="${k}"><span class="id">${k}</span>
+      <input data-k="${k}" value="${esc(p.nombre)}" aria-label="Nombre del punto ${k}">
+      ${k === 0 ? '' : `<button data-borrar="${k}" title="Borrar">✕</button>`}</li>`).join('');
+}
+
 function textoOrden(ruta) {
-  return ruta.concat(0).map((k) => `<span class="p"><b>${k}</b> ${S.puntos[k].nombre}</span>`).join(' → ');
+  return ruta.concat(0).map((k) => `<span class="p"><b>${k}</b> ${esc(S.puntos[k].nombre)}</span>`).join(' → ');
 }
 
 function minutos(ruta) {
@@ -547,6 +555,10 @@ function pintarTarjeta() {
     t.innerHTML = `<div class="km">…</div><p class="explica">Revisando ${fmtEnt(TSP.numCircuitos(S.puntos.length, S.dirigido))} ciclos hamiltonianos…</p>`; return;
   }
   const r = resultado(a);
+  if (!r && a === 'exacto' && S.exactoEstado === 'grande') {
+    t.innerHTML = `<p class="explica">Con ${S.puntos.length - 1} entregas hay ${fmtGrande(TSP.numCircuitos(S.puntos.length, S.dirigido))} ciclos posibles: el exacto no es viable. Elige otro algoritmo.</p>`;
+    return;
+  }
   if (!r) { t.innerHTML = '<p class="explica">Sin resultado.</p>'; return; }
   const opt = S.exacto && S.exacto.metros;
   let met = `<span>Tiempo de cálculo: <b>${fmtMs(r.ms)} ms</b></span>`;
@@ -726,7 +738,9 @@ $('lista').onclick = (e) => { const b = e.target.closest('[data-borrar]'); if (b
 $('lista').onchange = (e) => {
   const k = e.target.dataset.k; if (k == null) return;
   S.puntos[+k].nombre = e.target.value.trim() || `Entrega ${k}`;
-  dibujarMarcas(); pintarTarjeta();
+  e.target.value = S.puntos[+k].nombre;
+  if (S.pasos) S.pasos = construirPasos(S.algoritmo);   // los textos del paso a paso llevan nombres
+  dibujarMarcas(); pintarTarjeta(); dibujar();
 };
 $('pasoAnt').onclick = () => { pararPlay(); moverPaso(-1); };
 $('pasoSig').onclick = () => { pararPlay(); moverPaso(1); };
@@ -739,8 +753,9 @@ $('btnCopiar').onclick = async () => {
   try { await navigator.clipboard.writeText(tablaTSV()); aviso('Tabla copiada (pégala en Word o en una hoja de cálculo)'); }
   catch { descargar('tabla_comparativa.tsv', tablaTSV()); }
 };
+const campoCSV = (s) => (/[;"\n]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : s);
 $('btnCSV').onclick = () => descargar('puntos.csv', 'id;nombre;latitud;longitud\n' +
-  S.puntos.map((p, k) => `${k};${p.nombre};${p.lat};${p.lon}`).join('\n'));
+  S.puntos.map((p, k) => `${k};${campoCSV(p.nombre)};${p.lat};${p.lon}`).join('\n'));
 $('btnMatriz').onclick = () => {
   if (!S.D) return;
   const tipo = S.modoDist === 'calles' && !S.errorCalles ? 'calles' : 'recta';
